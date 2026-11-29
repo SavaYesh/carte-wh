@@ -579,7 +579,10 @@ const RES_LABEL = ['Récurrent', 'Habitant possible', 'Habitant probable'], RES_
 async function loadResidents(id){
   if (!isRealId(id) || !isJ(((map.nodes[id] || {}).cls))) return;
   if (!resData && !resState){ resState = 'load';
-    try{ const r = await fetch('wh-residents.json'); if (!r.ok) throw 0; resData = await r.json(); resState = 'ok'; }catch(e){ resState = 'err'; }
+    // the data is refreshed every week on the Anoikis Traveler site; the copy next to this page is the fallback
+    for (const u of ['https://anoikis-traveler.github.io/v2/wh-residents/data/residents.json', 'wh-residents.json']){
+      try{ const r = await fetch(u); if (!r.ok) continue; resData = await r.json(); break; }catch(e){} }
+    resState = resData ? 'ok' : 'err';
     if (sel && sel.kind === 'node') renderSel(); }
   if (!resData || resAsked[id]) return; resAsked[id] = 1;
   const rows = (resData.systems[String(id)] || []).slice(0, 6);
@@ -599,7 +602,7 @@ function residentsHtml(n){
   const verdict = best >= 1 && quiet > 60 ? `${best === 2 ? 'Habité par le passé' : 'Peut-être habité par le passé'}, silencieux depuis ${quiet} jours` : best === 2 ? 'Très probablement habité' : best === 1 ? 'Peut-être habité' : 'Visiteurs, pas de résident clair';
   const list = rows.slice(0, 6).map(r => { const nm = r.corp ? r.corp.name : (r[1] || 'corporation ' + r[0]), al = r.ally ? ` · <b>${esc(r.ally.name)}</b>` : (r.corp && !r.corp.alliance_id ? ' · <span class="dim">sans alliance</span>' : '');
     return `<div class="c"><a href="https://zkillboard.com/corporation/${r[0]}/" target="_blank" rel="noopener">${esc(nm)}</a>${al} <span class="rb ${RES_CLS[r[10]]}">${RES_LABEL[r[10]]}</span><small>vu le ${fr(r[7])} · ${r[2]} killmails, ${r[3]} pilotes, ${r[4]} jours d'activité</small></div>`; }).join('');
-  return dd(`<b>${verdict}</b><div class="res" style="margin-top:4px">${list}</div>${rows.length > 6 ? `<span class="dim">et ${rows.length - 6} autre(s)</span>` : ''}<small class="dim" style="display:block;margin-top:4px" title="Analyse v2.0 du ${esc(resData.generated)}">Indices tirés des killmails du ${fr(resData.span[0])} au ${fr(resData.span[1])}, pas des preuves.</small>`);
+  return dd(`<b>${verdict}</b><div class="res" style="margin-top:4px">${list}</div>${rows.length > 6 ? `<span class="dim">et ${rows.length - 6} autre(s)</span>` : ''}<small class="dim" style="display:block;margin-top:4px" title="Données mises à jour le ${esc(resData.generated)}">Indices tirés des killmails du ${fr(resData.span[0])} au ${fr(resData.span[1])}, pas des preuves.</small>`);
 }
 async function loadZkill(id){
   if (!isRealId(id) || (zkill[id] && Date.now() - zkill[id].t < 10 * 60000)) return;
