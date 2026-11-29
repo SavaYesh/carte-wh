@@ -100,6 +100,9 @@ aside{border-left:1px solid var(--line);background:var(--panel);overflow-y:auto;
 .kv dd{margin:0}
 .big{font-family:var(--display);font-size:2rem;font-weight:700;line-height:1}
 .badge{font-family:var(--mono);font-size:11px;padding:2px 7px;border-radius:2px;color:#0b0f18;font-weight:600}
+.rb{font-family:var(--mono);font-size:10.5px;padding:1px 6px;border-radius:2px;border:1px solid var(--line);white-space:nowrap}
+.rb.lik{color:var(--ok);border-color:#24533a}.rb.pos{color:var(--warn);border-color:#5a4d1f}.rb.rec{color:var(--dim)}
+.res{display:flex;flex-direction:column;gap:5px}.res .c{line-height:1.3}.res small{color:var(--dim);display:block}
 .chip{font-family:var(--mono);font-size:11.5px;padding:2px 7px;border:1px solid var(--line);border-radius:2px;background:var(--panel-2)}
 textarea{width:100%;resize:vertical;min-height:56px}
 table{width:100%;border-collapse:collapse;font-size:12px}
@@ -566,6 +569,37 @@ async function loadActivity(){
     activity = { kills, jumps, t:Date.now() };
     scheduleRender();
   }catch(e){}
+}
+/* =========================================================
+   Habitants probables : analyse « WH Residency Intelligence » v2.0 (un an de killmails, corporation par corporation).
+   Ce sont des indices, pas des preuves : un habitant discret ne laisse aucun killmail.
+   ========================================================= */
+let resData = null, resState = '', resAsked = {};
+const RES_LABEL = ['Récurrent', 'Habitant possible', 'Habitant probable'], RES_CLS = ['rec', 'pos', 'lik'];
+async function loadResidents(id){
+  if (!isRealId(id) || !isJ(((map.nodes[id] || {}).cls))) return;
+  if (!resData && !resState){ resState = 'load';
+    try{ const r = await fetch('wh-residents.json'); if (!r.ok) throw 0; resData = await r.json(); resState = 'ok'; }catch(e){ resState = 'err'; }
+    if (sel && sel.kind === 'node') renderSel(); }
+  if (!resData || resAsked[id]) return; resAsked[id] = 1;
+  const rows = (resData.systems[String(id)] || []).slice(0, 6);
+  await Promise.all(rows.map(async r => { try{ const c = await esi(`/corporations/${r[0]}/`); r.corp = c;
+    if (c.alliance_id){ try{ r.ally = await esi(`/alliances/${c.alliance_id}/`); }catch(e){} } }catch(e){} }));
+  if (sel && sel.kind === 'node' && sel.id == id){ lastSelKey = ''; renderSel(); }
+}
+function residentsHtml(n){
+  if (!isRealId(n.id) || !isJ(n.cls)) return '';
+  const dd = h => `<dt>Habitants</dt><dd>${h}</dd>`;
+  if (resState === 'err') return dd('<span class="dim">Données indisponibles</span>');
+  if (!resData) return dd('<span class="dim">Chargement…</span>');
+  const rows = resData.systems[String(n.id)] || [], tot = resData.sysKills[String(n.id)], end = resData.span[1];
+  const fr = d => d.split('-').reverse().join('/'), days = d => Math.round((new Date(end) - new Date(d)) / 864e5);
+  if (!rows.length) return dd(tot ? `<b>Aucun habitant identifié</b><br><span class="dim">${tot} killmails en un an, mais aucune corporation avec une activité soutenue : système probablement vide ou très calme.</span>` : '<span class="dim">Aucune donnée (aucun killmail en un an, ou système hors analyse).</span>');
+  const best = Math.max(...rows.map(r => r[10])), base = rows.filter(r => r[10] >= 1), last = (base.length ? base : rows).map(r => r[7]).sort().pop(), quiet = days(last);
+  const verdict = best >= 1 && quiet > 60 ? `${best === 2 ? 'Habité par le passé' : 'Peut-être habité par le passé'}, silencieux depuis ${quiet} jours` : best === 2 ? 'Très probablement habité' : best === 1 ? 'Peut-être habité' : 'Visiteurs, pas de résident clair';
+  const list = rows.slice(0, 6).map(r => { const nm = r.corp ? r.corp.name : (r[1] || 'corporation ' + r[0]), al = r.ally ? ` · <b>${esc(r.ally.name)}</b>` : (r.corp && !r.corp.alliance_id ? ' · <span class="dim">sans alliance</span>' : '');
+    return `<div class="c"><a href="https://zkillboard.com/corporation/${r[0]}/" target="_blank" rel="noopener">${esc(nm)}</a>${al} <span class="rb ${RES_CLS[r[10]]}">${RES_LABEL[r[10]]}</span><small>vu le ${fr(r[7])} · ${r[2]} killmails, ${r[3]} pilotes, ${r[4]} jours d'activité</small></div>`; }).join('');
+  return dd(`<b>${verdict}</b><div class="res" style="margin-top:4px">${list}</div>${rows.length > 6 ? `<span class="dim">et ${rows.length - 6} autre(s)</span>` : ''}<small class="dim" style="display:block;margin-top:4px" title="Analyse v2.0 du ${esc(resData.generated)}">Indices tirés des killmails du ${fr(resData.span[0])} au ${fr(resData.span[1])}, pas des preuves.</small>`);
 }
 async function loadZkill(id){
   if (!isRealId(id) || (zkill[id] && Date.now() - zkill[id].t < 10 * 60000)) return;
@@ -1087,7 +1121,7 @@ function center(){
 /* =========================================================
    Panneau de sélection
    ========================================================= */
-function select(kind, id){ sel = { kind, id }; if (kind === 'node') loadZkill(id); render(); }
+function select(kind, id){ sel = { kind, id }; if (kind === 'node'){ loadZkill(id); loadResidents(id); } render(); }
 let lastSelKey = '';
 function renderSel(){
   const box = $('#selBody');
@@ -1120,6 +1154,7 @@ function renderNodePanel(box){
       ${ws && ws.eff ? `<dt>Effet</dt><dd><b>${esc(ws.eff)}</b><br><span class="dim">${esc(EFFECTS[ws.eff] || '')}</span></dd>` : ''}
       <dt>Activité</dt><dd>${k ? `${k.ship_kills} vaisseau(x), ${k.pod_kills} capsule(s), ${k.npc_kills} PNJ tués` : 'Aucun kill'} <span class="dim">(dernière heure)</span>${j != null ? `<br>${fmtInt(j)} saut(s) dans la dernière heure` : ''}
         ${isRealId(n.id) ? `<br>zKillboard 24 h : ${z && z.n != null ? `<b>${z.n}${z.n >= 200 ? '+' : ''}</b> kill(s)` : '<span class="dim">–</span>'} · <a href="https://zkillboard.com/system/${n.id}/" target="_blank" rel="noopener">voir</a>` : ''}</dd>
+      ${residentsHtml(n)}
     </dl>
     <label class="f">Notes partagées (habitants, structures, dangers…)<textarea id="nNotes">${esc(n.notes)}</textarea></label>
     <h3>Signatures</h3>
